@@ -77,10 +77,14 @@ class URLCache:
     def seekable(self):
         return True
 
+    def path(self):
+        # a redirect to signed storage (GitHub's releases) keeps its query
+        return self.url.path + (f"?{self.url.query}" if self.url.query else "")
+
     def get_size(self):
         for i in range(10):
             con = self.get_con()
-            con.request("HEAD", self.url.path, headers={"Connection":" keep-alive"})
+            con.request("HEAD", self.path(), headers={"Connection":" keep-alive"})
             res = con.getresponse()
             res.read()
             loc = res.getheader("Location", None)
@@ -93,8 +97,8 @@ class URLCache:
         raise Exception("Maximum number of redirects reached")
 
     def get_partial(self, off, size, bypass_cache=False):
-        path = self.url.path
-        if bypass_cache:
+        path = self.path()
+        if bypass_cache and not self.url.query:
             path += f"?{random.random()}"
 
         res = None
