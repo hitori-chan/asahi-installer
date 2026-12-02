@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-import os, os.path, plistlib, shutil, sys, stat, subprocess, urlcache, zipfile, logging, json, tempfile
+import hashlib, os, os.path, plistlib, shutil, sys, stat, subprocess, urlcache, zipfile, logging, json, tempfile
 import osenum
 from asahi_firmware.wifi import WiFiFWCollection
 from asahi_firmware.bluetooth import BluetoothFWCollection
@@ -210,6 +210,46 @@ class StubInstaller(PackageInstaller):
                 else:
                     logging.info("'asahi' dir not found in ESP")
 
+    def paired_basesystem(self, cur_os):
+        return os.path.join(cur_os.recovery, cur_os.vgid,
+                            "usr/standalone/firmware/arm64eBaseSystem.dmg")
+
+    def check_paired_basesystem(self, cur_os):
+        # macOS 27's IPSW has BaseSystem AEA-encrypted. The running macOS's own
+        # Recovery holds the same image decrypted, if its build is the IPSW's.
+        # Called before any change to the disk.
+        manifest = plistlib.load(self.open("BuildManifest.plist"))
+        self.flush_progress()
+        if not any(i["Manifest"]["BaseSystem"]["Info"]["Path"].endswith(".aea")
+                   for i in manifest["BuildIdentities"]
+                   if i["Info"]["DeviceClass"] == self.sysinfo.device_class):
+            return
+        want = manifest["ProductBuildVersion"]
+        src = self.paired_basesystem(cur_os)
+        mnt = "basesystem"
+        os.makedirs(mnt, exist_ok=True)
+        subprocess.run(["hdiutil", "attach", "-quiet", "-readonly", "-nobrowse",
+                        "-mountpoint", mnt, src], check=True)
+        try:
+            with open(os.path.join(mnt, "System/Library/CoreServices/SystemVersion.plist"), "rb") as fd:
+                build = plistlib.load(fd)["ProductBuildVersion"]
+        finally:
+            subprocess.run(["hdiutil", "detach", "-quiet", mnt], check=True)
+        logging.info(f"BaseSystem build {build} at {src}, the IPSW's {want}")
+        if build != want:
+            p_error(f"This macOS's Recovery is build {build}, the boot firmware's is {want}.")
+            p_error("They must be the same. Nothing was changed on the disk.")
+            sys.exit(1)
+
+    def copy_paired_basesystem(self, cur_os, dest):
+        src = self.paired_basesystem(cur_os)
+        sha1 = hashlib.sha1()
+        with open(src, "rb") as fd:
+            while chunk := fd.read(1 << 24):
+                sha1.update(chunk)
+        with open(src, "rb") as fd:
+            self.stream_compress(fd, os.path.getsize(src), dest, sha1=sha1.digest())
+
     def load_identity(self):
         self.get_paths()
 
@@ -301,7 +341,7 @@ class StubInstaller(PackageInstaller):
 
         bless2 = self.bootcaches["bless2"]
 
-        restore_bundle = os.path.join(self.pb_vgid, bless2["RestoreBundlePath"])
+        restore_bundle = os.path.join(self.pb_vgid, bless2.get("RestoreBundlePath", "./restore"))
         os.makedirs(restore_bundle, exist_ok=True)
         restore_manifest = os.path.join(restore_bundle, "BuildManifest.plist")
         with open(restore_manifest, "wb") as fd:
@@ -342,7 +382,7 @@ class StubInstaller(PackageInstaller):
 
         # This is a workaround for some screwiness in the macOS <12.0 bootability
         # code, which ends up putting the apticket in the wrong volume...
-        sys_restore_bundle = os.path.join(self.osi.system, bless2["RestoreBundlePath"])
+        sys_restore_bundle = os.path.join(self.osi.system, bless2.get("RestoreBundlePath", "./restore"))
         if os.path.lexists(sys_restore_bundle):
             os.unlink(sys_restore_bundle)
         os.symlink(restore_bundle, sys_restore_bundle)
@@ -361,8 +401,12 @@ class StubInstaller(PackageInstaller):
             self.copy_recompress("AssetData/payloadv2/basesystem_patches/arm64eBaseSystem.dmg",
                                  os.path.join(basesystem_path, "arm64eBaseSystem.dmg"))
         else:
-            self.copy_compress(identity["Manifest"]["BaseSystem"]["Info"]["Path"],
-                               os.path.join(basesystem_path, "arm64eBaseSystem.dmg"))
+            path = identity["Manifest"]["BaseSystem"]["Info"]["Path"]
+            dest = os.path.join(basesystem_path, "arm64eBaseSystem.dmg")
+            if path.endswith(".aea"):
+                self.copy_paired_basesystem(cur_os, dest)
+            else:
+                self.copy_compress(path, dest)
         self.flush_progress()
 
         p_progress("Wrapping up...")
@@ -409,7 +453,7 @@ class StubInstaller(PackageInstaller):
 
         os.makedirs("fud_firmware", exist_ok=True)
         bless2 = self.bootcaches["bless2"]
-        restore_bundle = os.path.join(self.pb_vgid, bless2["RestoreBundlePath"])
+        restore_bundle = os.path.join(self.pb_vgid, bless2.get("RestoreBundlePath", "./restore"))
         copied = set()
         kernel_path = None
         for identity in [self.identity]:

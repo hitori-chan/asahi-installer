@@ -292,6 +292,7 @@ class InstallerMain:
 
         self.ins = stub.StubInstaller(self.sysinfo, self.dutil, self.osinfo)
         self.ins.load_ipsw(ipsw)
+        self.ins.check_paired_basesystem(self.cur_os)
         self.osins = osinstall.OSInstaller(self.dutil, self.data, template)
         self.osins.load_package()
 
@@ -404,6 +405,7 @@ class InstallerMain:
         logging.info(f"Chosen IPSW version: {ipsw.version}")
         self.ins = stub.StubInstaller(self.sysinfo, self.dutil, self.osinfo)
         self.ins.load_ipsw(ipsw)
+        self.ins.check_paired_basesystem(self.cur_os)
         return os_size
 
     def action_repair_or_upgrade(self, oses, upgrade):
