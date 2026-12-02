@@ -1,0 +1,25 @@
+{
+    "os_list": [
+        {
+            "name": "UEFI environment only (m1n1 + U-Boot + ESP)",
+            "default_os_name": "UEFI boot",
+            "boot_object": "m1n1.bin",
+            "next_object": "m1n1/boot.bin",
+            "package": "uefi-only-20261002-asahi-7.1.13-2.zip",
+            "supported_fw": [
+                "27.2"
+            ],
+            "partitions": [
+                {
+                    "name": "EFI",
+                    "type": "EFI",
+                    "size": "500MB",
+                    "format": "fat",
+                    "copy_firmware": true,
+                    "copy_installer_data": true,
+                    "source": "esp"
+                }
+            ]
+        }
+    ]
+}
